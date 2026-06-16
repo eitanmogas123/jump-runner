@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jump Runner</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(180deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+      font-family: "Segoe UI", system-ui, sans-serif;
+      color: #eee;
+      overflow: hidden;
+    }
+
+    h1 {
+      font-size: 1.6rem;
+      letter-spacing: 0.08em;
+      margin-bottom: 0.5rem;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+    }
+
+    .hud {
+      display: flex;
+      gap: 2rem;
+      margin-bottom: 0.75rem;
+      font-size: 0.95rem;
+      opacity: 0.9;
+    }
+
+    .hud span { font-weight: 600; color: #e94560; }
+
+    #game {
+      border-radius: 12px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), 0 0 0 2px rgba(233, 69, 96, 0.3);
+      cursor: pointer;
+      display: block;
+      max-width: 100%;
+      touch-action: manipulation;
+    }
+
+    .hint {
+      margin-top: 1rem;
+      font-size: 0.85rem;
+      opacity: 0.65;
+    }
+
+    kbd {
+      background: rgba(255, 255, 255, 0.1);
+      padding: 0.15rem 0.45rem;
+      border-radius: 4px;
+      font-family: inherit;
+    }
+  </style>
+</head>
+<body>
+  <h1>Jump Runner</h1>
+  <div class="hud">
+    <div>Score: <span id="score">0</span></div>
+    <div>Best: <span id="best">0</span></div>
+  </div>
+  <canvas id="game" width="800" height="300"></canvas>
+  <p class="hint">Press <kbd>Space</kbd> or <kbd>↑</kbd> or click / tap to jump</p>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const bestEl = document.getElementById("best");
+
+    const GROUND_Y = 250;
+    const GRAVITY = 0.65;
+    const JUMP_FORCE = -13;
+    const BASE_SPEED = 5;
+
+    let best = parseInt(localStorage.getItem("jumpRunnerBest") || "0", 10);
+    bestEl.textContent = best;
+
+    const player = {
+      x: 80,
+      y: GROUND_Y,
+      w: 36,
+      h: 44,
+      vy: 0,
+      grounded: true,
+      legFrame: 0,
+    };
+
+    let obstacles = [];
+    let clouds = [];
+    let stars = [];
+    let score = 0;
+    let speed = BASE_SPEED;
+    let frame = 0;
+    let spawnTimer = 0;
+    let nextSpawn = 90;
+    let gameOver = false;
+    let started = false;
+
+    function initBackground() {
+      stars = Array.from({ length: 60 }, () => ({
+        x: Math.random() * canvas.width,
+        y: Math.random() * GROUND_Y * 0.7,
+        r: Math.random() * 1.5 + 0.5,
+        twinkle: Math.random() * Math.PI * 2,
+      }));
+      clouds = Array.from({ length: 5 }, (_, i) => ({
+        x: i * 180 + Math.random() * 80,
+        y: 30 + Math.random() * 50,
+        w: 60 + Math.random() * 40,
+        speed: 0.3 + Math.random() * 0.4,
+      }));
+    }
+
+    function reset() {
+      player.y = GROUND_Y;
+      player.vy = 0;
+      player.grounded = true;
+      obstacles = [];
+      score = 0;
+      speed = BASE_SPEED;
+      frame = 0;
+      spawnTimer = 0;
+      nextSpawn = 90;
+      gameOver = false;
+      started = false;
+      scoreEl.textContent = "0";
+      initBackground();
+    }
+
+    function jump() {
+      if (gameOver) {
+        reset();
+        return;
+      }
+      started = true;
+      if (player.grounded) {
+        player.vy = JUMP_FORCE;
+        player.grounded = false;
+      }
+    }
+
+    function spawnObstacle() {
+      const types = ["rock", "spike", "block"];
+      const type = types[Math.floor(Math.random() * types.length)];
+      let w, h;
+      if (type === "rock") { w = 28; h = 24; }
+      else if (type === "spike") { w = 22; h = 36; }
+      else { w = 18; h = 40 + Math.random() * 20; }
+
+      obstacles.push({ x: canvas.width + 10, y: GROUND_Y + player.h - h, w, h, type });
+    }
+
+    function update() {
+      if (!started || gameOver) return;
+
+      frame++;
+      score = Math.floor(frame / 6);
+      scoreEl.textContent = score;
+      speed = BASE_SPEED + score * 0.015;
+
+      player.vy += GRAVITY;
+      player.y += player.vy;
+
+      if (player.y >= GROUND_Y) {
+        player.y = GROUND_Y;
+        player.vy = 0;
+        player.grounded = true;
+      }
+
+      player.legFrame += speed * 0.15;
+
+      spawnTimer++;
+      if (spawnTimer >= nextSpawn) {
+        spawnObstacle();
+        spawnTimer = 0;
+        nextSpawn = Math.max(45, 100 - score * 0.3 + Math.random() * 40);
+      }
+
+      for (const obs of obstacles) obs.x -= speed;
+      obstacles = obstacles.filter(o => o.x + o.w > -20);
+
+      for (const c of clouds) {
+        c.x -= c.speed;
+        if (c.x + c.w < 0) c.x = canvas.width + 20;
+      }
+
+      for (const obs of obstacles) {
+        const px = player.x + 6;
+        const py = player.y - player.h + 4;
+        const pw = player.w - 12;
+        const ph = player.h - 8;
+
+        if (px < obs.x + obs.w - 4 && px + pw > obs.x + 4 &&
+            py < obs.y + obs.h - 2 && py + ph > obs.y + 4) {
+          gameOver = true;
+          if (score > best) {
+            best = score;
+            localStorage.setItem("jumpRunnerBest", String(best));
+            bestEl.textContent = best;
+          }
+        }
+      }
+    }
+
+    function drawSky() {
+      const grad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+      grad.addColorStop(0, "#1a1a2e");
+      grad.addColorStop(1, "#0f3460");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, GROUND_Y);
+
+      for (const s of stars) {
+        const alpha = 0.4 + Math.sin(frame * 0.05 + s.twinkle) * 0.3;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      for (const c of clouds) {
+        ctx.fillStyle = "rgba(255,255,255,0.12)";
+        ctx.beginPath();
+        ctx.ellipse(c.x, c.y, c.w * 0.5, 16, 0, 0, Math.PI * 2);
+        ctx.ellipse(c.x + c.w * 0.3, c.y - 8, c.w * 0.35, 12, 0, 0, Math.PI * 2);
+        ctx.ellipse(c.x - c.w * 0.2, c.y - 4, c.w * 0.3, 10, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function drawGround() {
+      ctx.fillStyle = "#2d4a3e";
+      ctx.fillRect(0, GROUND_Y + player.h, canvas.width, canvas.height - GROUND_Y - player.h);
+
+      ctx.fillStyle = "#3d6b5a";
+      ctx.fillRect(0, GROUND_Y + player.h, canvas.width, 8);
+
+      ctx.strokeStyle = "rgba(0,0,0,0.15)";
+      ctx.lineWidth = 1;
+      for (let x = -(frame * speed) % 40; x < canvas.width; x += 40) {
+        ctx.beginPath();
+        ctx.moveTo(x, GROUND_Y + player.h + 8);
+        ctx.lineTo(x + 20, canvas.height);
+        ctx.stroke();
+      }
+    }
+
+    function drawPlayer() {
+      const x = player.x;
+      const y = player.y;
+      const h = player.h;
+
+      ctx.fillStyle = "#e94560";
+      ctx.beginPath();
+      ctx.roundRect(x, y - h + 10, player.w, h - 10, 6);
+      ctx.fill();
+
+      ctx.fillStyle = "#ff6b81";
+      ctx.beginPath();
+      ctx.arc(x + player.w * 0.65, y - h + 16, 14, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(x + player.w * 0.72, y - h + 14, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#222";
+      ctx.beginPath();
+      ctx.arc(x + player.w * 0.74, y - h + 14, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      const legOffset = player.grounded ? Math.sin(player.legFrame) * 6 : 0;
+      ctx.fillStyle = "#c73e54";
+      ctx.fillRect(x + 6, y - 6, 10, 8 + legOffset);
+      ctx.fillRect(x + 20, y - 6, 10, 8 - legOffset);
+    }
+
+    function drawObstacle(obs) {
+      if (obs.type === "rock") {
+        ctx.fillStyle = "#6b7280";
+        ctx.beginPath();
+        ctx.moveTo(obs.x, obs.y + obs.h);
+        ctx.lineTo(obs.x + obs.w * 0.3, obs.y + 4);
+        ctx.lineTo(obs.x + obs.w * 0.7, obs.y);
+        ctx.lineTo(obs.x + obs.w, obs.y + obs.h);
+        ctx.closePath();
+        ctx.fill();
+      } else if (obs.type === "spike") {
+        ctx.fillStyle = "#9ca3af";
+        ctx.beginPath();
+        ctx.moveTo(obs.x, obs.y + obs.h);
+        ctx.lineTo(obs.x + obs.w * 0.5, obs.y);
+        ctx.lineTo(obs.x + obs.w, obs.y + obs.h);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = "#78716c";
+        ctx.fillRect(obs.x, obs.y, obs.w, obs.h);
+        ctx.fillStyle = "#57534e";
+        ctx.fillRect(obs.x + 2, obs.y + 2, obs.w - 4, 6);
+      }
+    }
+
+    function drawOverlay() {
+      if (!started && !gameOver) {
+        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 28px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Jump to Start!", canvas.width / 2, canvas.height / 2);
+        ctx.font = "16px Segoe UI, sans-serif";
+        ctx.fillStyle = "rgba(255,255,255,0.7)";
+        ctx.fillText("Space / ↑ / Click / Tap", canvas.width / 2, canvas.height / 2 + 36);
+        ctx.textAlign = "left";
+      }
+
+      if (gameOver) {
+        ctx.fillStyle = "rgba(0,0,0,0.55)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#e94560";
+        ctx.font = "bold 36px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Game Over", canvas.width / 2, canvas.height / 2 - 20);
+        ctx.fillStyle = "#fff";
+        ctx.font = "20px Segoe UI, sans-serif";
+        ctx.fillText(`Score: ${score}`, canvas.width / 2, canvas.height / 2 + 16);
+        ctx.font = "16px Segoe UI, sans-serif";
+        ctx.fillStyle = "rgba(255,255,255,0.7)";
+        ctx.fillText("Press Space or click to retry", canvas.width / 2, canvas.height / 2 + 50);
+        ctx.textAlign = "left";
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawSky();
+      drawGround();
+      for (const obs of obstacles) drawObstacle(obs);
+      drawPlayer();
+      drawOverlay();
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.code === "Space" || e.code === "ArrowUp") {
+        e.preventDefault();
+        jump();
+      }
+    });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      jump();
+    });
+
+    reset();
+    loop();
+  </script>
+</body>
+</html>
